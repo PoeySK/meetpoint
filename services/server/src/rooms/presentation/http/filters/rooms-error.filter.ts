@@ -29,6 +29,8 @@ const ERROR_MESSAGES = {
     '다른 사람이 먼저 변경했습니다. 최신 정보를 확인한 뒤 다시 저장해 주세요.',
   INTERNAL_ERROR: '서버 내부 오류가 발생했습니다.',
   CALCULATION_IN_PROGRESS: 'A calculation is already running for this Room.',
+  CALCULATION_QUEUE_UNAVAILABLE:
+    '계산을 시작할 수 없습니다. 잠시 뒤 다시 시도해 주세요.',
   PARTICIPANT_COUNT_OUT_OF_RANGE:
     'A calculation requires between 3 and 6 active participants.',
   NO_ACTIVE_CANDIDATES:

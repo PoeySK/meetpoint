@@ -125,7 +125,8 @@ function createCalculationService(dataSource: DataSource) {
   const startCalculation = new StartCalculationUseCase(
     persistence,
     access,
-    runner
+    runner,
+    { publish: jest.fn().mockResolvedValue(undefined) }
   );
 
   return {

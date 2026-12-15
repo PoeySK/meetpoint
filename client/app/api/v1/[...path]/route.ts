@@ -6,7 +6,6 @@ export const runtime = "nodejs";
 
 const requestHeaders = ["accept", "authorization", "content-type", "cookie", "if-match-version", "origin"];
 const responseHeaders = ["content-type", "retry-after"];
-const internalApiOrigin = "http://server:3001";
 
 function proxyError(status: number, code: string, message: string) {
   const payload: RoomApiErrorPayload = {
@@ -25,6 +24,11 @@ async function forward(request: Request): Promise<Response> {
   if (!/^\/api\/v1\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\/?$/i.test(pathname)) {
     return proxyError(404, "RESOURCE_NOT_FOUND", "요청 경로를 찾을 수 없습니다.");
   }
+  const vercel = process.env.VERCEL === "1";
+  const internalApiOrigin = process.env.MEETPOINT_API_URL ?? (vercel ? undefined : "http://server:3001");
+  if (!internalApiOrigin) {
+    return proxyError(503, "API_PROXY_UNAVAILABLE", "API 연결 설정을 확인해 주세요.");
+  }
   const upstream = new URL(internalApiOrigin);
   upstream.pathname = pathname;
   upstream.search = search;
@@ -34,8 +38,8 @@ async function forward(request: Request): Promise<Response> {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  // The private ingress overwrites this header with the PROXY protocol address.
-  const clientIp = request.headers.get("x-meetpoint-client-ip");
+  // Oracle's private ingress and Vercel each set their own client IP header.
+  const clientIp = request.headers.get(vercel ? "x-vercel-forwarded-for" : "x-meetpoint-client-ip");
   if (clientIp && isIP(clientIp)) headers.set("x-meetpoint-client-ip", clientIp);
 
   try {

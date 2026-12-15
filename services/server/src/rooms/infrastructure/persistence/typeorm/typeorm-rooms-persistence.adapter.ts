@@ -286,20 +286,22 @@ export class TypeOrmRoomsPersistenceAdapter implements RoomsPersistencePort {
           await repository.save(toCalculationJobEntity(job))
         );
       },
-      async claimNextRunnable(now, leaseExpiredBefore) {
-        const entity = await repository
+      async claimNextRunnable(now, leaseExpiredBefore, jobId) {
+        const query = repository
           .createQueryBuilder('job')
           .setLock('pessimistic_write')
           .setOnLocked('skip_locked')
           .where(
-            '(job.status = :requested AND job.nextAttemptAt <= :now) OR (job.status = :running AND job.lockedAt <= :leaseExpiredBefore)',
+            '((job.status = :requested AND job.nextAttemptAt <= :now) OR (job.status = :running AND job.lockedAt <= :leaseExpiredBefore))',
             {
               requested: 'REQUESTED',
               running: 'RUNNING',
               now,
               leaseExpiredBefore,
             }
-          )
+          );
+        if (jobId) query.andWhere('job.id = :jobId', { jobId });
+        const entity = await query
           .orderBy('job.nextAttemptAt', 'ASC')
           .addOrderBy('job.createdAt', 'ASC')
           .getOne();

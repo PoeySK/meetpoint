@@ -9,7 +9,10 @@ import {
   CalculationJobStatus,
   type CalculationJobRecord,
 } from '../domain/calculation/calculation-job';
-import { ScoreResultStatus } from '../domain/calculation/score-result';
+import {
+  ScoreResultStatus,
+  type ScoreResultError,
+} from '../domain/calculation/score-result';
 import { RoomStatus } from '../domain/room/room-status';
 import {
   ROOMS_PERSISTENCE,
@@ -41,6 +44,7 @@ export class CalculationJobRunner
   ) {}
 
   onApplicationBootstrap() {
+    if (process.env.VERCEL === '1') return;
     this.trigger();
     this.timer = setInterval(
       () => this.trigger(),
@@ -66,11 +70,23 @@ export class CalculationJobRunner
     }
   }
 
-  async runOne(): Promise<boolean> {
+  async processQueuedJob(jobId: string) {
+    await this.runOne(jobId);
+    return this.persistence.transaction(async ({ calculationJobs }) => {
+      const job = await calculationJobs.findById(jobId);
+      if (!job) return 'missing';
+      return job.status === CalculationJobStatus.COMPLETED ||
+        job.status === CalculationJobStatus.FAILED
+        ? 'finished'
+        : 'pending';
+    });
+  }
+
+  async runOne(jobId?: string): Promise<boolean> {
     if (this.stopped) return false;
     let claimed: CalculationJobRecord | null;
     try {
-      claimed = await this.claimNextJob();
+      claimed = await this.claimNextJob(jobId);
     } catch (error) {
       this.logWorkerFailure('claim', error);
       return false;
@@ -79,17 +95,20 @@ export class CalculationJobRunner
       return false;
     }
 
+    if (jobId && claimed.attemptCount > claimed.maxAttempts) {
+      return this.saveFailure(claimed, {
+        code: 'CALCULATION_JOB_INTERRUPTED',
+        message: 'Calculation retry limit reached after interrupted attempts.',
+        retryable: false,
+        details: {},
+      });
+    }
+
     let response: SolverResponsePayload;
     try {
       response = await this.solver.solve(claimed.snapshot);
     } catch (error) {
-      try {
-        await this.handleFailure(claimed, this.toSolverError(error));
-      } catch (storageError) {
-        this.logWorkerFailure('failure', storageError, claimed);
-        return false;
-      }
-      return true;
+      return this.saveFailure(claimed, this.toSolverError(error));
     }
     try {
       await this.complete(claimed, response);
@@ -98,6 +117,19 @@ export class CalculationJobRunner
       return false;
     }
     return true;
+  }
+
+  private async saveFailure(
+    job: CalculationJobRecord,
+    error: ScoreResultError
+  ) {
+    try {
+      await this.handleFailure(job, error);
+      return true;
+    } catch (storageError) {
+      this.logWorkerFailure('failure', storageError, job);
+      return false;
+    }
   }
 
   private async drain() {
@@ -111,7 +143,9 @@ export class CalculationJobRunner
     }
   }
 
-  private async claimNextJob(): Promise<CalculationJobRecord | null> {
+  private async claimNextJob(
+    jobId?: string
+  ): Promise<CalculationJobRecord | null> {
     const now = new Date();
     const leaseExpiredBefore = new Date(
       now.getTime() -
@@ -124,7 +158,8 @@ export class CalculationJobRunner
       async ({ calculationJobs, scoreResults }) => {
         const job = await calculationJobs.claimNextRunnable(
           now,
-          leaseExpiredBefore
+          leaseExpiredBefore,
+          jobId
         );
         if (!job) {
           return null;
@@ -218,7 +253,7 @@ export class CalculationJobRunner
 
   private async handleFailure(
     job: CalculationJobRecord,
-    error: SolverCallError
+    error: ScoreResultError
   ) {
     const now = new Date();
     await this.persistence.transaction(

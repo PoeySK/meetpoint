@@ -5,8 +5,12 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
     throw new Error(`Invalid environment variable: ${name}`);
   };
   const production = env.NODE_ENV === 'production';
+  const vercel = env.VERCEL === '1';
   const proxySecret = env.API_PROXY_SHARED_SECRET;
-  if (proxySecret !== undefined && !/^[0-9a-f]{64}$/.test(proxySecret))
+  if (
+    (vercel || proxySecret !== undefined) &&
+    !/^[0-9a-f]{64}$/.test(proxySecret ?? '')
+  )
     fail('API_PROXY_SHARED_SECRET');
   if (env.TRUSTED_PROXY_IPS) {
     for (const ip of env.TRUSTED_PROXY_IPS.split(',')) {
@@ -34,8 +38,11 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
       fail(name);
     }
   }
-  if (env.CLIENT_ORIGIN !== undefined || production) {
-    const origins = String(env.CLIENT_ORIGIN ?? '').split(',');
+  const clientOrigin =
+    env.CLIENT_ORIGIN ??
+    (vercel && env.VERCEL_URL ? `https://${env.VERCEL_URL}` : undefined);
+  if (clientOrigin !== undefined || production) {
+    const origins = String(clientOrigin ?? '').split(',');
     if (production && origins.length !== 1) fail('CLIENT_ORIGIN');
     for (const origin of origins) {
       try {
@@ -73,5 +80,7 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
     )
       fail(name);
   }
-  return env;
+  return clientOrigin === undefined
+    ? env
+    : { ...env, CLIENT_ORIGIN: clientOrigin };
 }

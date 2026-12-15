@@ -1,4 +1,8 @@
-import { INestApplication, Module } from '@nestjs/common';
+import {
+  INestApplication,
+  Module,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import request from 'supertest';
@@ -14,6 +18,8 @@ import { ScoreResult } from '../src/rooms/infrastructure/persistence/typeorm/ent
 import { CalculationJob } from '../src/rooms/infrastructure/persistence/typeorm/entities/calculation-job.entity';
 import { RoomsModule } from '../src/rooms/rooms.module';
 import { CalculationJobRunner } from '../src/rooms/application/calculation-job.runner';
+import { CALCULATION_QUEUE } from '../src/rooms/application/ports/calculation-queue.port';
+import { requireApiProxy } from '../src/common/api-proxy';
 import { TypeOrmRoomsPersistenceAdapter } from '../src/rooms/infrastructure/persistence/typeorm/typeorm-rooms-persistence.adapter';
 import {
   SOLVER,
@@ -76,6 +82,122 @@ function wait(milliseconds: number) {
 }
 
 const describeCalculation = runCalculationE2e ? describe : describe.skip;
+
+describeCalculation(
+  'Queued calculation preview with PostgreSQL and Rust',
+  () => {
+    it('rolls back failed publishing, then processes and deduplicates the accepted job', async () => {
+      const previousVercel = process.env.VERCEL;
+      process.env.VERCEL = '1';
+      const secret = 'a'.repeat(64);
+      const publish = jest.fn<Promise<void>, [string]>();
+      publish.mockRejectedValueOnce(
+        new ServiceUnavailableException('CALCULATION_QUEUE_UNAVAILABLE')
+      );
+      publish.mockResolvedValue(undefined);
+      let app: INestApplication<App> | undefined;
+      let roomId: string | undefined;
+      try {
+        const moduleFixture = await Test.createTestingModule({
+          imports: [CalculationIntegrationModule],
+        })
+          .overrideProvider(CALCULATION_QUEUE)
+          .useValue({ publish })
+          .compile();
+        app = moduleFixture.createNestApplication();
+        app.useLogger(false);
+        app.use(requireApiProxy(secret));
+        await app.init();
+        const http = request(app.getHttpServer());
+        const created = await http
+          .post('/api/v1/rooms')
+          .set('x-meetpoint-proxy-secret', secret)
+          .send({
+            title: 'Queue preview fixture',
+            timezone: 'Asia/Seoul',
+            host: { displayName: 'Host' },
+          })
+          .expect(201);
+        roomId = created.body.room.id as string;
+        for (const displayName of ['Member one', 'Member two']) {
+          await http
+            .post(`/api/v1/rooms/${created.body.room.roomCode}/participants`)
+            .set('x-meetpoint-proxy-secret', secret)
+            .send({ displayName })
+            .expect(201);
+        }
+        const authorization = `Bearer ${created.body.access.hostToken}`;
+        for (const order of [1, 2]) {
+          await http
+            .post(`/api/v1/rooms/${roomId}/candidates`)
+            .set('x-meetpoint-proxy-secret', secret)
+            .set('Authorization', authorization)
+            .send(candidatePayload(order))
+            .expect(201);
+        }
+        const start = () =>
+          http
+            .post(`/api/v1/rooms/${roomId}/calculations`)
+            .set('x-meetpoint-proxy-secret', secret)
+            .set('Authorization', authorization)
+            .send({ clientRequestId: 'queue-preview' });
+        await start()
+          .expect(503)
+          .expect(({ body }) => {
+            expect(body.error.code).toBe('CALCULATION_QUEUE_UNAVAILABLE');
+          });
+        const db = app.get(DataSource);
+        expect(await db.getRepository(CalculationJob).countBy({ roomId })).toBe(
+          0
+        );
+        expect(await db.getRepository(ScoreResult).countBy({ roomId })).toBe(0);
+        expect(
+          (await db.getRepository(Room).findOneByOrFail({ id: roomId })).status
+        ).toBe('OPEN');
+
+        const started = await start().expect(202);
+        const jobId = publish.mock.calls[1][0];
+        expect(
+          await db.getRepository(CalculationJob).findOneByOrFail({ id: jobId })
+        ).toMatchObject({ status: 'REQUESTED', attemptCount: 0 });
+        const workerPath = `/internal/calculation-jobs/${jobId}`;
+        await http.post(workerPath).expect(403);
+        for (let delivery = 0; delivery < 2; delivery++) {
+          await http
+            .post(workerPath)
+            .set('x-meetpoint-proxy-secret', secret)
+            .expect(200, { state: 'finished' });
+        }
+        expect(
+          await db.getRepository(CalculationJob).findOneByOrFail({ id: jobId })
+        ).toMatchObject({ status: 'COMPLETED', attemptCount: 1 });
+        await http
+          .get(`/api/v1/rooms/${roomId}/score-results/latest`)
+          .set('x-meetpoint-proxy-secret', secret)
+          .set('Authorization', authorization)
+          .expect(200)
+          .expect(({ body }) => {
+            expect(body.scoreResult).toMatchObject({
+              id: started.body.calculation.id,
+              status: 'COMPLETED',
+            });
+          });
+      } finally {
+        try {
+          if (roomId && app)
+            await app
+              .get(DataSource)
+              .getRepository(Room)
+              .delete({ id: roomId });
+        } finally {
+          if (previousVercel === undefined) delete process.env.VERCEL;
+          else process.env.VERCEL = previousVercel;
+          await app?.close();
+        }
+      }
+    });
+  }
+);
 
 describeCalculation(
   'Room calculation PostgreSQL + NestJS + Rust HTTP e2e',

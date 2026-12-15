@@ -11,6 +11,9 @@ import { CalculationJob } from './infrastructure/persistence/typeorm/entities/ca
 import { CalculationJobRunner } from './application/calculation-job.runner';
 import { CandidateController } from './presentation/http/controllers/candidate.controller';
 import { CalculationController } from './presentation/http/controllers/calculation.controller';
+import { CalculationQueueController } from './presentation/http/controllers/calculation-queue.controller';
+import { CALCULATION_QUEUE } from './application/ports/calculation-queue.port';
+import { calculationQueue } from './infrastructure/queue/calculation-queue';
 import { DecisionController } from './presentation/http/controllers/decision.controller';
 import { RoomsController } from './presentation/http/controllers/rooms.controller';
 import { ParticipantResponseController } from './presentation/http/controllers/participant-response.controller';
@@ -68,6 +71,7 @@ import { RoomRateLimitGuard } from './presentation/http/rate-limit/room-rate-lim
     ParticipantResponseController,
     ParticipantConditionController,
     CalculationController,
+    CalculationQueueController,
     DecisionController,
     ParticipantLifecycleController,
   ],
@@ -88,6 +92,7 @@ import { RoomRateLimitGuard } from './presentation/http/rate-limit/room-rate-lim
     KickParticipantUseCase,
     StartCalculationUseCase,
     CalculationJobRunner,
+    { provide: CALCULATION_QUEUE, useValue: calculationQueue },
     ConfirmDecisionUseCase,
     ReopenDecisionUseCase,
     GetRoomQuery,
