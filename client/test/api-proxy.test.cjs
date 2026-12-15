@@ -88,6 +88,27 @@ test('requires the proxy credential and blocks paths outside the room API prefix
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('uses the private API binding and the platform client address on Vercel', async (t) => {
+  setEnvironment(t, {
+    VERCEL: '1',
+    API_PROXY_SHARED_SECRET: secret,
+    MEETPOINT_API_URL: undefined,
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url.href, 'https://api.internal.example/api/v1/rooms/test-room');
+    assert.equal(init.headers.get('x-meetpoint-client-ip'), '192.0.2.10');
+    return Response.json({});
+  });
+  const request = new Request(site + '/api/v1/rooms/test-room', {
+    headers: { 'X-Vercel-Forwarded-For': '192.0.2.10', 'X-MeetPoint-Client-Ip': '192.0.2.20' },
+  });
+  await assertApiError(await GET(request), 503, 'API_PROXY_UNAVAILABLE', 'API 연결 설정을 확인해 주세요.');
+  assert.equal(fetch.mock.callCount(), 0);
+  process.env.MEETPOINT_API_URL = 'https://api.internal.example';
+  assert.equal((await GET(request)).status, 200);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test('returns a contract error with a fresh request ID when the API is unreachable', async (t) => {
   setEnvironment(t, { API_PROXY_SHARED_SECRET: secret });
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('fixture connection error'); });

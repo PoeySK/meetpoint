@@ -27,6 +27,23 @@ describe('deployment environment', () => {
       })
     ).not.toThrow();
   });
+  it('uses the Vercel deployment origin and requires the private API credential', () => {
+    const preview = {
+      ...production,
+      VERCEL: '1',
+      VERCEL_URL: 'meetpoint-preview.vercel.app',
+      CLIENT_ORIGIN: undefined,
+    };
+    expect(() => validateEnvironment(preview)).toThrow(
+      'API_PROXY_SHARED_SECRET'
+    );
+    expect(
+      validateEnvironment({
+        ...preview,
+        API_PROXY_SHARED_SECRET: 'a'.repeat(64),
+      })
+    ).toMatchObject({ CLIENT_ORIGIN: 'https://meetpoint-preview.vercel.app' });
+  });
   it.each([
     ['API_PROXY_SHARED_SECRET', ''],
     ['API_PROXY_SHARED_SECRET', 'short-test-value'],

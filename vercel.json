@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "web": {
+      "root": "client",
+      "framework": "nextjs",
+      "bindings": [
+        { "type": "service", "service": "api", "format": "url", "env": "MEETPOINT_API_URL" }
+      ],
+      "functions": {
+        "app/api/queue/calculation/route.ts": {
+          "maxDuration": 60,
+          "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "meetpoint-calculations" }]
+        }
+      }
+    },
+    "api": {
+      "root": "services/server",
+      "framework": "nestjs",
+      "entrypoint": "src/main.ts",
+      "bindings": [
+        { "type": "service", "service": "solver", "format": "url", "env": "SOLVER_BASE_URL" }
+      ]
+    },
+    "solver": {
+      "root": "services/solver",
+      "runtime": "container",
+      "entrypoint": "Dockerfile"
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": { "service": "web" } }]
+}

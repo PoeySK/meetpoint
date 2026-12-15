@@ -88,7 +88,8 @@ export interface CalculationJobRepositoryPort {
   save(job: CalculationJobRecord): Promise<CalculationJobRecord>;
   claimNextRunnable(
     now: Date,
-    leaseExpiredBefore: Date
+    leaseExpiredBefore: Date,
+    jobId?: string
   ): Promise<CalculationJobRecord | null>;
   countByStatus(status: CalculationJobStatus): Promise<number>;
 }

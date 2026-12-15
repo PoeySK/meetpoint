@@ -48,6 +48,7 @@ import {
   ROOM_ACCESS,
 } from '../application/ports/room-access.port';
 import { ROOMS_PERSISTENCE } from '../application/ports/rooms-persistence.port';
+import { CALCULATION_QUEUE } from '../application/ports/calculation-queue.port';
 import { SOLVER } from '../application/ports/solver.port';
 import { RoomRateLimiter } from '../presentation/http/rate-limit/room-rate-limiter';
 import { RoomRateLimitGuard } from '../presentation/http/rate-limit/room-rate-limit.guard';
@@ -718,6 +719,7 @@ export async function createRoomsTestContext(): Promise<RoomsTestContext> {
       LeaveRoomUseCase,
       KickParticipantUseCase,
       StartCalculationUseCase,
+      { provide: CALCULATION_QUEUE, useValue: { publish: jest.fn() } },
       {
         provide: CalculationJobRunner,
         useValue: { trigger: jest.fn() },

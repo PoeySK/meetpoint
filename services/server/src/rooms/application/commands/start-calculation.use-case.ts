@@ -34,6 +34,10 @@ import {
 } from './calculation-snapshot';
 import { CalculationJobStatus } from '../../domain/calculation/calculation-job';
 import { CalculationJobRunner } from '../calculation-job.runner';
+import {
+  CALCULATION_QUEUE,
+  type CalculationQueuePort,
+} from '../ports/calculation-queue.port';
 
 @Injectable()
 export class StartCalculationUseCase {
@@ -41,7 +45,8 @@ export class StartCalculationUseCase {
     @Inject(ROOMS_PERSISTENCE)
     private readonly persistence: RoomsPersistencePort,
     @Inject(ROOM_ACCESS) private readonly access: RoomAccessPort,
-    private readonly calculationJobRunner: CalculationJobRunner
+    private readonly calculationJobRunner: CalculationJobRunner,
+    @Inject(CALCULATION_QUEUE) private readonly queue: CalculationQueuePort
   ) {}
 
   async execute(
@@ -77,7 +82,7 @@ export class StartCalculationUseCase {
           clientRequestId
         );
         if (existing) {
-          return { scoreResult: existing, snapshot: undefined };
+          return { scoreResult: existing, created: false };
         }
         if (room.status === RoomStatus.CALCULATING) {
           throw new ConflictException('CALCULATION_IN_PROGRESS');
@@ -145,7 +150,7 @@ export class StartCalculationUseCase {
           updatedAt: new Date(),
         });
         const savedScoreResult = await scoreResults.save(scoreResult);
-        await calculationJobs.save({
+        const job = await calculationJobs.save({
           id: randomUUID(),
           roomId: room.id,
           scoreResultId: savedScoreResult.id,
@@ -163,11 +168,14 @@ export class StartCalculationUseCase {
           updatedAt: new Date(),
           completedAt: null,
         });
-        return { scoreResult: savedScoreResult, snapshot };
+        // An unconfirmed delivery must roll back the job and the room change.
+        // A delivery that arrives before commit is retried by the consumer.
+        if (process.env.VERCEL === '1') await this.queue.publish(job.id);
+        return { scoreResult: savedScoreResult, created: true };
       }
     );
 
-    if (prepared.snapshot) {
+    if (prepared.created && process.env.VERCEL !== '1') {
       this.calculationJobRunner.trigger();
     }
 
