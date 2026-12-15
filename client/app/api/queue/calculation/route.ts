@@ -6,7 +6,7 @@ const missingJobGraceMs = 6 * 60 * 1000;
 
 export const runtime = "nodejs";
 
-export const POST = handleCallback<CalculationMessage>(async (message) => {
+const processCalculation = handleCallback<CalculationMessage>(async (message) => {
   if (
     !message ||
     typeof message.jobId !== "string" ||
@@ -36,3 +36,7 @@ export const POST = handleCallback<CalculationMessage>(async (message) => {
   visibilityTimeoutSeconds: 60,
   retry: () => ({ afterSeconds: 10 }),
 });
+
+export function POST(request: Request) {
+  return processCalculation(request);
+}
