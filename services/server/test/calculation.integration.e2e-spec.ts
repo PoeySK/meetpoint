@@ -9,26 +9,26 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { Participant } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant.entity';
-import { Candidate } from '../src/rooms/infrastructure/persistence/typeorm/entities/candidate.entity';
-import { Decision } from '../src/rooms/infrastructure/persistence/typeorm/entities/decision.entity';
-import { ParticipantResponse } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant-response.entity';
-import { ParticipantCondition } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant-condition.entity';
+import { Candidate } from '../src/scheduling/infrastructure/persistence/typeorm/entities/candidate.entity';
+import { Decision } from '../src/scheduling/infrastructure/persistence/typeorm/entities/decision.entity';
+import { ParticipantResponse } from '../src/scheduling/infrastructure/persistence/typeorm/entities/participant-response.entity';
+import { ParticipantCondition } from '../src/scheduling/infrastructure/persistence/typeorm/entities/participant-condition.entity';
 import { Room } from '../src/rooms/infrastructure/persistence/typeorm/entities/room.entity';
-import { ScoreResult } from '../src/rooms/infrastructure/persistence/typeorm/entities/score-result.entity';
-import { CalculationJob } from '../src/rooms/infrastructure/persistence/typeorm/entities/calculation-job.entity';
+import { ScoreResult } from '../src/scheduling/infrastructure/persistence/typeorm/entities/score-result.entity';
+import { CalculationJob } from '../src/scheduling/infrastructure/persistence/typeorm/entities/calculation-job.entity';
 import { RoomsModule } from '../src/rooms/rooms.module';
-import { CalculationJobRunner } from '../src/rooms/application/calculation-job.runner';
-import { CALCULATION_QUEUE } from '../src/rooms/application/ports/calculation-queue.port';
+import { CalculationJobRunner } from '../src/scheduling/application/calculation-job.runner';
+import { CALCULATION_QUEUE } from '../src/scheduling/application/ports/calculation-queue.port';
 import { requireApiProxy } from '../src/common/api-proxy';
-import { TypeOrmRoomsPersistenceAdapter } from '../src/rooms/infrastructure/persistence/typeorm/typeorm-rooms-persistence.adapter';
+import { TypeOrmSchedulingPersistenceAdapter } from '../src/scheduling/infrastructure/persistence/typeorm/typeorm-scheduling-persistence.adapter';
 import {
   SOLVER,
   type SolverPort,
-} from '../src/rooms/application/ports/solver.port';
+} from '../src/scheduling/application/ports/solver.port';
 import {
   SolverCallError,
   type SolverResponsePayload,
-} from '../src/rooms/application/ports/solver-contract';
+} from '../src/scheduling/application/ports/solver-contract';
 
 const runCalculationE2e = process.env.RUN_CALCULATION_E2E === 'true';
 
@@ -448,6 +448,7 @@ describeCalculation(
         await wait(100);
       }
 
+      if (!completed) throw new Error('Missing calculation response');
       expect(completed.body.calculation).toMatchObject({
         status: 'COMPLETED',
         scoringProfile: 'CONDITION_AWARE',
@@ -601,7 +602,7 @@ describeCalculation(
         const solver = app.get<SolverPort>(SOLVER);
         let first = true;
         const worker = new CalculationJobRunner(
-          new TypeOrmRoomsPersistenceAdapter(dataSource),
+          new TypeOrmSchedulingPersistenceAdapter(dataSource),
           {
             solve: (snapshot) => {
               if (first && ['retry', 'failed'].includes(phase)) {
@@ -682,7 +683,7 @@ describeCalculation(
         release = resolve;
       });
       const oldWorker = new CalculationJobRunner(
-        new TypeOrmRoomsPersistenceAdapter(dataSource),
+        new TypeOrmSchedulingPersistenceAdapter(dataSource),
         {
           solve: async (snapshot): Promise<SolverResponsePayload> => {
             const response = await solver.solve(snapshot);
@@ -697,7 +698,7 @@ describeCalculation(
         await started;
         await expireLease(job);
         const replacement = new CalculationJobRunner(
-          new TypeOrmRoomsPersistenceAdapter(dataSource),
+          new TypeOrmSchedulingPersistenceAdapter(dataSource),
           solver
         );
         expect(await replacement.runOne()).toBe(true);

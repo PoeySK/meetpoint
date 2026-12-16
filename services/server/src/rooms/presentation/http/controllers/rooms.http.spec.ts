@@ -12,11 +12,11 @@ import {
   ParticipantRole,
   ParticipantStatus,
 } from '../../../domain/participant/participant';
-import { CandidateStatus } from '../../../domain/candidate/candidate';
+import { CandidateStatus } from '../../../../scheduling/domain/candidate/candidate';
 import {
   AvailabilityStatus,
   TravelBurden,
-} from '../../../domain/participant-response/participant-response';
+} from '../../../../scheduling/domain/participant-response/participant-response';
 import { RoomStatus } from '../../../domain/room/room-status';
 
 describe('Rooms HTTP contract', () => {

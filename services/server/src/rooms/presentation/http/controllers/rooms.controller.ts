@@ -1,3 +1,4 @@
+import { createRequestId } from '../../../../common/request-id';
 import {
   Body,
   Controller,
@@ -28,7 +29,6 @@ import {
   toJoinedParticipantResponse,
   toRoomDetailsResponse,
   toPublicParticipant,
-  createRequestId,
 } from '../view-models/room-response';
 
 @Controller('api/v1/rooms')

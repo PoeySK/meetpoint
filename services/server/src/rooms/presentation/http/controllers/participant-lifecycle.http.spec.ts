@@ -9,16 +9,16 @@ import {
   type RoomsTestContext,
 } from '../../../test/rooms-http-test-harness';
 import { ParticipantStatus } from '../../../domain/participant/participant';
-import { DecisionStatus } from '../../../domain/decision/decision';
+import { DecisionStatus } from '../../../../scheduling/domain/decision/decision';
 import {
   AvailabilityStatus,
   ParticipantResponseStatus,
   TravelBurden,
-} from '../../../domain/participant-response/participant-response';
-import { ParticipantResponse } from '../../../infrastructure/persistence/typeorm/entities/participant-response.entity';
-import { Decision } from '../../../infrastructure/persistence/typeorm/entities/decision.entity';
+} from '../../../../scheduling/domain/participant-response/participant-response';
+import { ParticipantResponse } from '../../../../scheduling/infrastructure/persistence/typeorm/entities/participant-response.entity';
+import { Decision } from '../../../../scheduling/infrastructure/persistence/typeorm/entities/decision.entity';
 import { RoomStatus } from '../../../domain/room/room-status';
-import { ScoreResultStatus } from '../../../domain/calculation/score-result';
+import { ScoreResultStatus } from '../../../../scheduling/domain/calculation/score-result';
 
 describe('Participant lifecycle HTTP contract', () => {
   let app: RoomsTestContext['app'];

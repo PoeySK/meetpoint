@@ -6,7 +6,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createRequestId } from '../../../../common/request-id';
 
 const ERROR_MESSAGES = {
   RATE_LIMITED: '요청이 너무 많습니다. 잠시 기다린 뒤 다시 시도해 주세요.',
@@ -92,7 +92,7 @@ export class RoomsErrorFilter implements ExceptionFilter {
         code,
         message: ERROR_MESSAGES[code],
         details,
-        requestId: `req_${randomUUID()}`,
+        requestId: createRequestId(),
       },
     };
 

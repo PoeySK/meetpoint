@@ -7,7 +7,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Participant } from './participant.entity';
-import { Candidate } from './candidate.entity';
 import { RoomStatus } from '../../../../domain/room/room-status';
 
 @Entity({ name: 'rooms' })
@@ -47,7 +46,4 @@ export class Room {
 
   @OneToMany(() => Participant, (participant) => participant.room)
   participants!: Participant[];
-
-  @OneToMany(() => Candidate, (candidate) => candidate.room)
-  candidates!: Candidate[];
 }

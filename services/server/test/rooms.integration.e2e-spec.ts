@@ -1,7 +1,7 @@
 import { INestApplication, Module } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { DecisionStatus } from '../src/rooms/domain/decision/decision';
+import { DecisionStatus } from '../src/scheduling/domain/decision/decision';
 import {
   completedScoreResult,
   validConditionPayload,
@@ -13,23 +13,23 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { ReconfirmEditedCandidateResponses20261012000000 } from '../src/database/migrations/20261012000000-reconfirm-edited-candidate-responses';
 import { Participant } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant.entity';
-import { Candidate } from '../src/rooms/infrastructure/persistence/typeorm/entities/candidate.entity';
-import { Decision } from '../src/rooms/infrastructure/persistence/typeorm/entities/decision.entity';
-import { ParticipantResponse } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant-response.entity';
-import { ParticipantCondition } from '../src/rooms/infrastructure/persistence/typeorm/entities/participant-condition.entity';
+import { Candidate } from '../src/scheduling/infrastructure/persistence/typeorm/entities/candidate.entity';
+import { Decision } from '../src/scheduling/infrastructure/persistence/typeorm/entities/decision.entity';
+import { ParticipantResponse } from '../src/scheduling/infrastructure/persistence/typeorm/entities/participant-response.entity';
+import { ParticipantCondition } from '../src/scheduling/infrastructure/persistence/typeorm/entities/participant-condition.entity';
 import { Room } from '../src/rooms/infrastructure/persistence/typeorm/entities/room.entity';
-import { ScoreResult } from '../src/rooms/infrastructure/persistence/typeorm/entities/score-result.entity';
-import { CalculationJob } from '../src/rooms/infrastructure/persistence/typeorm/entities/calculation-job.entity';
+import { ScoreResult } from '../src/scheduling/infrastructure/persistence/typeorm/entities/score-result.entity';
+import { CalculationJob } from '../src/scheduling/infrastructure/persistence/typeorm/entities/calculation-job.entity';
 import { ParticipantStatus } from '../src/rooms/domain/participant/participant';
-import { CandidateStatus } from '../src/rooms/domain/candidate/candidate';
+import { CandidateStatus } from '../src/scheduling/domain/candidate/candidate';
 import {
   AvailabilityStatus,
   ParticipantResponseStatus,
   TravelBurden,
-} from '../src/rooms/domain/participant-response/participant-response';
+} from '../src/scheduling/domain/participant-response/participant-response';
 import { RoomStatus } from '../src/rooms/domain/room/room-status';
 import { RoomsModule } from '../src/rooms/rooms.module';
-import { CalculationJobRunner } from '../src/rooms/application/calculation-job.runner';
+import { CalculationJobRunner } from '../src/scheduling/application/calculation-job.runner';
 import {
   ROOM_LIMITS,
   RoomRateLimiter,
