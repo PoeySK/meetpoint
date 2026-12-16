@@ -59,8 +59,10 @@ meetpoint/
 │     └─ README.md
 │
 ├─ infra/                  # Docker 및 실행 환경 설정
-│  └─ docker-compose.yml   # PostgreSQL 실행 구성
+│  ├─ docker-compose.yml   # PostgreSQL 기본 구성
+│  └─ docker-compose.dev.yml # 개발 스택 Compose 구성
 │
+├─ dev.mjs                # 프로젝트 루트의 개발 스택 명령
 ├─ .gitignore
 └─ README.md
 ```
@@ -101,6 +103,32 @@ Oracle 배포
 
 ## 로컬 실행
 
+### 프로젝트 루트에서 전체 실행
+
+Node 24와 Docker Compose가 필요합니다. Windows에서는 Docker Desktop을 Linux 컨테이너 모드로 실행합니다. 설치와 실행은 컨테이너에서 하므로 이 경로에서는 호스트에 pnpm이나 Cargo를 따로 설치하지 않아도 됩니다. 첫 실행 시 이미지를 받고 의존성을 설치하며, 전용 DB에 TypeORM 마이그레이션을 적용합니다.
+
+```text
+node dev.mjs up                  # 전체 실행 및 준비 상태 대기
+node dev.mjs status              # 서비스 상태와 실제 주소
+node dev.mjs health              # 전체 준비 상태 확인, 준비 안 됐으면 종료 코드 1
+node dev.mjs health server       # NestJS readiness 확인
+node dev.mjs logs server --follow
+node dev.mjs logs                # 각 서비스의 최근 로그
+node dev.mjs up postgres         # 이 작업 폴더의 PostgreSQL만 실행
+node dev.mjs stop client         # Client만 일시 정지
+node dev.mjs down                # 이 작업 폴더의 컨테이너와 네트워크 제거
+```
+
+서비스 이름은 `client`, `server`, `solver`, `postgres`입니다. 계산 Worker는 NestJS에 포함되어 `server`와 함께 실행되며 로그도 공유합니다. `health server`는 API의 DB readiness를 확인합니다. 계산 의존성은 `health solver` 또는 전체 `health`로 확인합니다.
+
+각 Worktree나 체크아웃 경로에 자체 Compose 프로젝트와 PostgreSQL 볼륨이 할당됩니다. 이미 사용 중인 포트 대신 빈 포트를 선택하며 모든 포트는 루프백에만 공개합니다. 브라우저는 `status`에 표시된 **localhost** 주소를 사용합니다. 실행 중인 스택의 포트는 재사용합니다. 다른 프로그램이 포트 검사 직후 같은 포트를 잡아 시작에 실패하면 `up`을 다시 실행합니다.
+
+루트 `.env`와 셸의 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `SOLVER_PORT`를 사용합니다. `SERVER_PORT` 및 계산 Worker 설정은 `services/server/.env`에서도, `CLIENT_PORT`는 `client/.env`에서도 읽습니다. 서비스별 파일이 루트 파일보다 우선하며 셸이 가장 우선합니다. 개발 명령은 기존 `DATABASE_URL`을 사용하지 않고 전용 DB 연결을 구성합니다. API 주소, Solver 주소와 CORS origin도 실제 개발 스택에 맞춰 설정합니다. 이전에 초기화한 개발 볼륨에 연결할 때는 그 볼륨을 만든 DB 계정 설정을 사용합니다.
+
+`down`은 DB와 빌드 캐시 볼륨을 보존합니다. 기존 수동 실행 서비스와 배포 환경을 관리 대상에 넣지 않습니다. Orca 없이도 같은 명령을 사용할 수 있습니다. 향후 Orca Hook에 연결할 때는 해당 Worktree 루트에서 같은 명령을 호출하면 됩니다. Worktree 생성만으로 서비스가 실행되지는 않습니다.
+
+### 서비스별 수동 실행
+
 환경 변수는 셸 또는 `services/server/.env`·루트 `.env`에 직접 설정한다. `.env` 파일은 커밋하지 않는다. 현재 로컬 기본값은 다음과 같다.
 
 | 변수              | 기본값                                                            | 용도                          |
@@ -138,7 +166,7 @@ pnpm dev
 | Rust Solver   | `http://localhost:4000` | `GET /health`      |
 | PostgreSQL    | `localhost:5432`        | Docker healthcheck |
 
-개인 테스트 공개는 [Oracle Always Free 배포 절차](docs/10-oracle-deployment.md)를 따릅니다. 개발 Compose는 PostgreSQL만 실행합니다. 운영 Compose는 개발 자원과 분리된 project 이름을 사용합니다. 백업·복원과 롤백은 [공통 운영 절차](docs/09-deployment.md)를 참고하세요. 기본 운영 구성은 `node infra/test-deployment.cjs`, Oracle 구성은 `node infra/test-deployment.cjs --oracle`로 격리 검증합니다.
+개인 테스트 공개는 [Oracle Always Free 배포 절차](docs/10-oracle-deployment.md)를 따릅니다. 수동 실행에서 사용하는 기본 Compose 파일은 PostgreSQL만 실행합니다. 운영 Compose는 개발 자원과 분리된 project 이름을 사용합니다. 백업·복원과 롤백은 [공통 운영 절차](docs/09-deployment.md)를 참고하세요. 기본 운영 구성은 `node infra/test-deployment.cjs`, Oracle 구성은 `node infra/test-deployment.cjs --oracle`로 격리 검증합니다.
 
 ## 자동 검증
 
@@ -177,10 +205,10 @@ Server의 `pnpm lint`는 `--fix`를 포함하므로 CI와 읽기 전용 검증�
 실제 브라우저 검증은 저장소 루트에서 아래 한 명령으로 기동·migration·readiness·테스트·정리를 수행합니다. 개발 서비스를 종료하거나 재사용하지 않습니다.
 
 ```bash
-pnpm --dir client test:e2e
+node dev.mjs e2e
 ```
 
-브라우저 runner는 고유 `meetpoint-browser-test-<ID>` Compose project, 자유 포트, `meetpoint_browser_test_<ID>` DB, 실제 Server/Solver, 임시 Client production build를 사용합니다. PostgreSQL은 `infra/docker-compose.test.yml`의 tmpfs를 사용하며 개발 volume/network와 분리됩니다. 성공·실패·중단 시 소유 자원만 제거하고 20분 제한을 둡니다. 핵심 흐름/복구 시나리오와 안전한 실패 진단은 [Client README](client/README.md#검증)에 설명되어 있습니다.
+이 명령은 기존 `pnpm --dir client test:e2e`와 같은 runner를 호출하므로 위에 적힌 호스트 도구와 패키지 설치가 필요합니다. 브라우저 runner는 고유 `meetpoint-browser-test-<ID>` Compose project, 자유 포트, `meetpoint_browser_test_<ID>` DB, 실제 Server/Solver, 임시 Client production build를 사용합니다. PostgreSQL은 `infra/docker-compose.test.yml`의 tmpfs를 사용하며 개발 volume/network와 분리됩니다. 성공·실패·중단 시 소유 자원만 제거하고 20분 제한을 둡니다. 핵심 흐름/복구 시나리오와 안전한 실패 진단은 [Client README](client/README.md#검증)에 설명되어 있습니다.
 
 Server 격리 통합 검증은 전용 DB와 별도 Solver를 먼저 준비합니다. 아래 명령은 Bash 기준이며 15432/15400 포트가 비어 있어야 합니다. 이미 실행 중인 개발 서비스에 연결하지 마세요. PostgreSQL project를 실행한 동일 작업에서 정리합니다.
 
