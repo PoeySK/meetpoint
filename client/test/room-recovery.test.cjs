@@ -494,6 +494,36 @@ test('stable completed scores are reused while later invalidation of the same ID
   assert.equal(h.calls.get, 5);
 });
 
+test('a displayed completed score stays visible while the completed room revision is revalidated', async () => {
+  const score = { id: 'score', roomId: 'one', status: 'COMPLETED' };
+  let reads = 0;
+  let resolveScore;
+  const loadData = sessionDataApi({
+    score: () => {
+      if (++reads === 1) return Promise.resolve({ scoreResult: score });
+      return new Promise((resolve) => { resolveScore = resolve; });
+    },
+  });
+  const h = sessionHarness({ loadData, readRoom: (room) => ({ ...room, room: { ...room.room } }) });
+  // The room read preceded calculation completion, but the score read followed it.
+  Object.assign(h.room.room, { status: 'CALCULATING', latestScoreResultId: 'score', updatedAt: 'before' });
+  h.render(); h.flush(); await settle();
+  assert.equal(h.render().latestScoreResult, score);
+
+  Object.assign(h.room.room, { status: 'CALCULATED', updatedAt: 'after' });
+  const refresh = h.render().refreshRoom();
+  try {
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(h.render().room.room.status, 'CALCULATED');
+    assert.equal(h.render().latestScoreResult, score);
+  } finally {
+    resolveScore({ scoreResult: score });
+    await refresh;
+  }
+  assert.equal(h.render().latestScoreResult, score);
+});
+
 test('a running score with the same ID is re-read until it completes', async () => {
   let status = 'RUNNING';
   const loadData = sessionDataApi({ score: async () => ({ scoreResult: { id: 'score', roomId: 'one', status } }) });

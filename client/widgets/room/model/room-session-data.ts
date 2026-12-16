@@ -26,19 +26,23 @@ export function loadRoomSessionData(
   const sameRevision = sameSession && previous.room.room.status === room.status &&
     previous.room.room.updatedAt === room.updatedAt;
   const previousScore = sameSession ? previous.data.latestScoreResult : null;
+  const matchingScore = previousScore && previousScore.id === room.latestScoreResultId ? previousScore : null;
   const previousDecision = sameRevision ? previous.data.decision : null;
 
   // A reopened room can keep a COMPLETED result and later mark it STALE
   // without changing the room row. Keep checking scores in OPEN rooms.
-  const latestScoreResult = previousScore?.id === room.latestScoreResultId && (
-    previousScore.status === "STALE" || (
-      sameRevision && previousScore.status === "COMPLETED" &&
+  const latestScoreResult = matchingScore && (
+    matchingScore.status === "STALE" || (
+      matchingScore.status === "COMPLETED" &&
       (room.status === "CALCULATED" || room.status === "CONFIRMED")
     )
-  ) ? previousScore : null;
+  ) ? matchingScore : null;
+  // Keep the completed card mounted when only the room revision changes.
+  const scoreNeedsRefresh = !latestScoreResult ||
+    (latestScoreResult.status === "COMPLETED" && !sameRevision);
   const decision = previousDecision?.id === room.currentDecisionId ? previousDecision : null;
 
-  const scoreRead = room.latestScoreResultId && !latestScoreResult
+  const scoreRead = room.latestScoreResultId && scoreNeedsRefresh
     ? getLatestScoreResult(room.id, token).then(({ scoreResult }) =>
       scoreResult.roomId === room.id && scoreResult.id === room.latestScoreResultId ? scoreResult : null,
     ).catch(() => null)
