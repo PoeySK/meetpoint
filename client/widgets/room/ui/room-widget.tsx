@@ -18,6 +18,10 @@ import { ErrorView, LoadingView } from './room-load-state';
 import { RoomSummary } from './room-summary';
 
 export function RoomWidget({ roomId }: { roomId: string }) {
+  return <RoomSessionWidget key={roomId} roomId={roomId} />;
+}
+
+function RoomSessionWidget({ roomId }: { roomId: string }) {
   const router = useRouter();
   const {
     accessToken,
@@ -29,7 +33,7 @@ export function RoomWidget({ roomId }: { roomId: string }) {
     participantId,
     refreshError,
     recoveryRegistrationError,
-    refreshRoom,
+    refreshAfterMutation,
     retryRoom,
     room,
   } = useRoomSession(roomId);
@@ -54,7 +58,7 @@ export function RoomWidget({ roomId }: { roomId: string }) {
     removingParticipantId,
   } = useParticipantLifecycle({
     onLeft: handleLeft,
-    onRoomRefresh: refreshRoom,
+    onRoomRefresh: refreshAfterMutation,
     roomId,
     token: accessToken,
   });
@@ -120,8 +124,8 @@ export function RoomWidget({ roomId }: { roomId: string }) {
               <div className={isConfirmed ? 'mt-3 space-y-3' : 'space-y-3'}>
                 {accessToken && participantId ? (
                   <RoomWorkspaceWidget
-                    onRoomReload={refreshRoom}
-                    onRoomRefresh={refreshRoom}
+                    onRoomReload={refreshAfterMutation}
+                    onRoomRefresh={refreshAfterMutation}
                     participantId={participantId}
                     room={room}
                     roomId={roomId}

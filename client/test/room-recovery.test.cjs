@@ -200,7 +200,7 @@ test('MAYBE result explanation displays 보류 while other recommendation meanin
   assert.match(getCalculationCodeLabel('MAYBE_RESPONSE'), /보류/);
 });
 
-function sessionHarness() {
+function sessionHarness({ readRoom = (room) => room, loadData } = {}) {
   const slots = [], effects = [], timers = [], intervals = new Map();
   let cursor = 0, effectIndex = 0, expired = false, failRecovery = false;
   const calls = { get: 0, recover: 0 };
@@ -221,7 +221,7 @@ function sessionHarness() {
   }, document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} } };
   const controller = load('widgets/room/model/room-access-recovery.ts', {
     '@/entities/room': {
-      getRoom: async () => { calls.get++; if (expired) throw new RoomApiError('Fixture expired', 401, 'TOKEN_EXPIRED'); return room; },
+      getRoom: async () => { calls.get++; if (expired) throw new RoomApiError('Fixture expired', 401, 'TOKEN_EXPIRED'); return readRoom(room, calls.get); },
       recoverRoomAccess: async () => { calls.recover++; if (failRecovery) throw new RoomApiError('Fixture recovery failure', 401, 'RECOVERY_UNAVAILABLE'); expired = false; return { access: { participantToken: 'fixture-recovered' } }; },
     }, '@/shared/api/http-client': { RoomApiError }, '@/shared/lib/room-session': { getRoomTokenStorageKey: (id) => `token:${id}` },
   }, globals);
@@ -229,12 +229,283 @@ function sessionHarness() {
     react: hooks, '@/entities/room': { registerRoomRecovery: async () => ({ recovery: { code: null } }) },
     '@/shared/api/http-client': { RoomApiError }, '@/shared/lib/room-access-error': accessErrors,
     '@/shared/lib/room-session': { getRoomTokenStorageKey: (id) => `token:${id}` },
-    './room-access-recovery': controller, './room-session-data': { loadRoomSessionData: async () => data },
+    './room-access-recovery': controller, './room-session-data': loadData ?? {
+      loadRoomSessionData: () => ({ ...data, scoreRead: Promise.resolve(data.latestScoreResult), decisionRead: Promise.resolve(data.decision) }),
+    },
   }, globals);
-  function render() { cursor = 0; effectIndex = 0; return useRoomSession('one'); }
+  function render(id = 'one') { cursor = 0; effectIndex = 0; return useRoomSession(id); }
   return { render, calls, room, data, storage, expire(fails = false) { expired = true; failRecovery = fails; }, restoreManually() { expired = false; storage.set('token:one', 'fixture-manual'); }, flush() { while (timers.length) timers.shift()(); }, poll() { for (const fn of intervals.values()) fn(); } };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('integrated calculation retry keeps one job and refreshes past an older poll', async () => {
+  let releasePoll;
+  let scoreReads = 0;
+  const { loadRoomSessionData } = load('widgets/room/model/room-session-data.ts', {
+    '@/entities/calculation': {
+      async getLatestScoreResult() {
+        scoreReads++;
+        if (scoreReads === 1) throw new RoomApiError('Temporary read failure', 503);
+        return { scoreResult: { id: 'accepted-score', roomId: 'one', status: 'RUNNING' } };
+      },
+    },
+    '@/entities/decision': { getDecision: async () => { throw new Error('No decision expected'); } },
+    '@/shared/api/http-client': { RoomApiError },
+  });
+  const h = sessionHarness({ loadData: { loadRoomSessionData }, readRoom: (room, count) => {
+    const snapshot = { ...room, room: { ...room.room } };
+    if (count !== 2) return snapshot;
+    return new Promise(resolve => { releasePoll = () => resolve(snapshot); });
+  } });
+  Object.assign(h.room, { candidates: [{}, {}], participants: [{}, {}, {}] });
+  Object.assign(h.room.room, {
+    hostParticipantId: 'original',
+    latestScoreResultId: null,
+    currentDecisionId: null,
+  });
+  h.render(); h.flush(); await settle();
+
+  function find(node, matches) {
+    if (Array.isArray(node)) {
+      for (const child of node) { const result = find(child, matches); if (result) return result; }
+      return undefined;
+    }
+    if (!node?.props) return undefined;
+    return matches(node) ? node : find(node.props.children, matches);
+  }
+
+  const Stub = () => null;
+  const Workspace = () => null;
+  const { RoomWidget } = load('widgets/room/ui/room-widget.tsx', {
+    react: { useCallback: fn => fn },
+    'next/navigation': { useRouter: () => ({}) },
+    '@/features/participant-lifecycle': { useParticipantLifecycle: () => ({}) },
+    '@/features/room-recovery': { RoomRecoveryPanel: Stub },
+    '@/shared/lib/room-session': {},
+    '@/shared/ui/meetpoint-brand': { MeetPointBrand: Stub },
+    '@/widgets/room-participants': { RoomParticipantsWidget: Stub },
+    '@/widgets/room-workspace': { RoomWorkspaceWidget: Workspace },
+    '../model/use-room-session': { useRoomSession: h.render },
+    './room-load-state': { ErrorView: Stub, LoadingView: Stub },
+    './room-summary': { RoomSummary: Stub },
+  });
+  const panelSlots = [];
+  let index = 0;
+  let keys = 0;
+  const requests = [];
+  const jobs = new Set();
+  const { CalculationResultPanel } = load('features/calculation/ui/calculation-result-panel.tsx', {
+    react: {
+      useState(initial) { const slot = index++; if (!(slot in panelSlots)) panelSlots[slot] = initial; return [panelSlots[slot], value => { panelSlots[slot] = value; }]; },
+      useRef(initial) { return panelSlots[index++] ??= { current: initial }; },
+      useEffect() {},
+    },
+    '@/entities/calculation': {
+      async startCalculation(_roomId, _token, key) {
+        requests.push(key);
+        jobs.add(key);
+        h.room.room.status = 'CALCULATING';
+        h.room.room.latestScoreResultId = 'accepted-score';
+        if (requests.length === 1) throw new RoomApiError('Lost response', 0, 'NETWORK_ERROR');
+        return { scoreResult: { id: 'accepted-score' } };
+      },
+    },
+    '@/features/decision-confirmation': { DecisionConfirmationPanel: Stub, useDecisionConfirmation: () => ({ resetDecisionDraft() {} }) },
+    './calculation-result-view': { CalculationStatus: Stub, CompletedResult: Stub, isCalculationRunning: () => false },
+    '@/shared/api/http-client': { RoomApiError },
+    '@/shared/lib/room-access-error': accessErrors,
+    '@/shared/lib/client-request-id': { createClientRequestId: () => `key-${++keys}` },
+  });
+
+  function click(label) {
+    index = 0;
+    const roomElement = RoomWidget({ roomId: 'one' });
+    const widget = typeof roomElement.type === 'function' ? roomElement.type(roomElement.props) : roomElement;
+    const { props } = find(widget, node => node.type === Workspace);
+    const panel = CalculationResultPanel(props);
+    const button = find(panel, node => node.type === 'button' && node.props.children === label);
+    assert.ok(button);
+    assert.ok(!button.props.disabled);
+    button.props.onClick();
+  }
+
+  const olderPoll = h.render().refreshRoom();
+  try {
+    click('추천 결과 만들기');
+    await settle();
+    click('다시 시도');
+    await settle();
+    assert.deepEqual(requests, ['key-1', 'key-1']);
+    assert.equal(jobs.size, 1);
+    assert.equal(h.render().room.room.status, 'CALCULATING');
+    assert.equal(h.render().room.room.latestScoreResultId, 'accepted-score');
+  } finally {
+    releasePoll();
+    await olderPoll;
+  }
+  assert.equal(h.render().room.room.status, 'CALCULATING');
+  assert.equal(h.render().latestScoreResult, null);
+  await h.render().refreshRoom();
+  assert.equal(h.render().latestScoreResult.id, 'accepted-score');
+  assert.equal(scoreReads, 2);
+});
+test('mutation refresh starts a fresh room read and ignores an older poll that finishes last', async () => {
+  let releasePoll;
+  const h = sessionHarness({ readRoom: (room, count) => count === 2
+    ? new Promise((resolve) => {
+      const stale = { ...room, room: { ...room.room } };
+      releasePoll = () => resolve(stale);
+    })
+    : room });
+  h.render(); h.flush(); await settle();
+  const session = h.render();
+  h.poll();
+  const poll = session.refreshRoom();
+  const deduplicated = session.refreshRoom();
+  h.room.room.status = 'CONFIRMED';
+  const fresh = session.refreshAfterMutation();
+  try {
+    assert.equal(poll, deduplicated);
+    assert.equal(h.calls.get, 3);
+    await fresh;
+    assert.equal(h.render().room.room.status, 'CONFIRMED');
+  } finally {
+    releasePoll();
+    await poll;
+  }
+  assert.equal(h.render().room.room.status, 'CONFIRMED');
+});
+
+function sessionDataApi({ score, decision }) {
+  return load('widgets/room/model/room-session-data.ts', {
+    '@/entities/calculation': { getLatestScoreResult: score },
+    '@/entities/decision': { getDecision: decision },
+    '@/shared/api/http-client': { RoomApiError },
+  });
+}
+
+test('auxiliary errors leave current room details usable on initial and background reads', async () => {
+  const scoreResult = { id: 'score', roomId: 'one', status: 'COMPLETED' };
+  let scoreFails = true;
+  let decisionFails = false;
+  const decision = { id: 'decision', roomId: 'one', status: 'CONFIRMED' };
+  const loadData = sessionDataApi({ score: async () => {
+    if (scoreFails) throw new Error('Score endpoint down');
+    return { scoreResult };
+  }, decision: async () => {
+    if (decisionFails) throw new Error('Decision endpoint down');
+    return { decision };
+  } });
+  const h = sessionHarness({ loadData, readRoom: (room) => ({ ...room, room: { ...room.room } }) });
+  Object.assign(h.room.room, { status: 'CONFIRMED', latestScoreResultId: 'score', currentDecisionId: 'decision' });
+  h.render(); h.flush(); await settle();
+  let session = h.render();
+  assert.equal(session.error, null);
+  assert.equal(session.room.room.status, 'CONFIRMED');
+  assert.equal(session.latestScoreResult, null);
+  assert.equal(session.decision, decision);
+
+  scoreFails = false;
+  decisionFails = true;
+  h.room.room.status = 'OPEN';
+  h.poll(); await settle();
+  session = h.render();
+  assert.equal(session.refreshError, null);
+  assert.equal(session.room.room.status, 'OPEN');
+  assert.equal(session.latestScoreResult, scoreResult);
+  assert.equal(session.decision, null);
+});
+
+test('initial room and each auxiliary read publish independently of registration and one another', async () => {
+  let resolveScore;
+  let resolveDecision;
+  const scoreResult = { id: 'score', roomId: 'one', status: 'COMPLETED' };
+  const decision = { id: 'decision', roomId: 'one', status: 'CONFIRMED' };
+  const loadData = sessionDataApi({
+    score: () => new Promise((resolve) => { resolveScore = resolve; }),
+    decision: () => new Promise((resolve) => { resolveDecision = resolve; }),
+  });
+  const h = sessionHarness({ loadData });
+  Object.assign(h.room.room, { status: 'CONFIRMED', latestScoreResultId: 'score', currentDecisionId: 'decision' });
+  h.render(); h.flush(); await settle();
+  assert.equal(h.render().isLoading, false);
+  assert.equal(h.render().room, h.room);
+  resolveDecision({ decision }); await settle();
+  assert.equal(h.render().decision, decision);
+  assert.equal(h.render().latestScoreResult, null);
+  resolveScore({ scoreResult }); await settle();
+  assert.equal(h.render().latestScoreResult, scoreResult);
+});
+
+test('an old room snapshot cannot supply the polling token after the room ID changes', async () => {
+  const h = sessionHarness(); h.render(); h.flush(); await settle();
+  const otherRoom = h.render('two');
+  await otherRoom.refreshRoom();
+  assert.equal(h.calls.get, 1);
+});
+
+test('score and decision cache entries are scoped to the room, participant and token', async () => {
+  let reads = 0;
+  const initial = { room: { id: 'one', status: 'CONFIRMED', latestScoreResultId: 'score', currentDecisionId: 'decision' }, currentParticipant: { id: 'first' } };
+  const previous = { room: initial, token: 'old', data: {
+    latestScoreResult: { id: 'score', roomId: 'one', status: 'COMPLETED' },
+    decision: { id: 'decision', roomId: 'one', status: 'CONFIRMED' },
+  } };
+  const loadData = sessionDataApi({
+    score: async () => { reads++; throw new Error('Unavailable'); },
+    decision: async () => { reads++; throw new Error('Unavailable'); },
+  });
+  for (const [room, token] of [
+    [{ ...initial, room: { ...initial.room, id: 'two' } }, 'old'],
+    [{ ...initial, currentParticipant: { id: 'second' } }, 'old'],
+    [initial, 'new'],
+  ]) {
+    const auxiliary = loadData.loadRoomSessionData(room, token, previous);
+    assert.equal(auxiliary.latestScoreResult, null);
+    assert.equal(auxiliary.decision, null);
+    assert.equal(await auxiliary.scoreRead, null);
+    assert.equal(await auxiliary.decisionRead, null);
+  }
+  assert.equal(reads, 6);
+});
+
+test('stable completed scores are reused while later invalidation of the same ID is observed', async () => {
+  let scoreReads = 0;
+  let status = 'COMPLETED';
+  const loadData = sessionDataApi({ score: async () => ({
+    scoreResult: { id: 'score', roomId: 'one', status, read: ++scoreReads },
+  }) });
+  const h = sessionHarness({ loadData, readRoom: (room) => ({ ...room, room: { ...room.room } }) });
+  Object.assign(h.room.room, { status: 'CONFIRMED', latestScoreResultId: 'score' });
+  h.render(); h.flush(); await settle(); h.render();
+  h.poll(); await settle();
+  assert.equal(scoreReads, 1);
+  assert.equal(h.calls.get, 2);
+
+  h.room.room.status = 'OPEN'; // Reopening can leave the latest result completed.
+  h.poll(); await settle();
+  assert.equal(h.render().latestScoreResult.status, 'COMPLETED');
+  status = 'STALE'; // A later edit in OPEN can invalidate it without changing the room row.
+  h.poll(); await settle();
+  assert.equal(h.render().latestScoreResult.status, 'STALE');
+  assert.equal(scoreReads, 3);
+  h.poll(); await settle();
+  assert.equal(scoreReads, 3);
+  assert.equal(h.calls.get, 5);
+});
+
+test('a running score with the same ID is re-read until it completes', async () => {
+  let status = 'RUNNING';
+  const loadData = sessionDataApi({ score: async () => ({ scoreResult: { id: 'score', roomId: 'one', status } }) });
+  const h = sessionHarness({ loadData, readRoom: (room) => ({ ...room, room: { ...room.room } }) });
+  Object.assign(h.room.room, { status: 'CALCULATING', latestScoreResultId: 'score' });
+  h.render(); h.flush(); await settle();
+  assert.equal(h.render().latestScoreResult.status, 'RUNNING');
+  status = 'COMPLETED';
+  h.room.room.status = 'CALCULATED';
+  h.poll(); await settle();
+  assert.equal(h.render().latestScoreResult.status, 'COMPLETED');
+});
 test('explicit reload and personal recovery keep mounted room/condition/response/result state on success and failure', async () => {
   const h = sessionHarness(); h.render(); h.flush(); await settle();
   let session = h.render(); assert.equal(session.room, h.room); assert.equal(session.isLoading, false);
@@ -254,16 +525,24 @@ test('explicit reload and personal recovery keep mounted room/condition/response
 });
 test('loaded room exposes the existing explicit retry action and keeps the workspace during recovery', () => {
   const workspace = () => null; const recovery = () => null; let retries = 0;
-  const session = { room: { room: { status: 'OPEN' }, currentParticipant: {} }, accessToken: 'fixture', participantId: 'original', isLoading: false, error: null, refreshError: { requiresRecovery: true, message: 'Fixture' }, retryRoom: () => { retries++; }, loadRoom() {} };
+  let lifecycleRefresh;
+  const session = { room: { room: { status: 'OPEN' }, currentParticipant: {} }, accessToken: 'fixture', participantId: 'original', isLoading: false, error: null, refreshError: { requiresRecovery: true, message: 'Fixture' }, retryRoom: () => { retries++; }, loadRoom() {}, refreshAfterMutation() {} };
   const { RoomWidget } = load('widgets/room/ui/room-widget.tsx', {
     react: { useCallback: (fn) => fn }, 'next/navigation': { useRouter: () => ({}) },
-    '@/features/participant-lifecycle': { useParticipantLifecycle: () => ({}) }, '@/features/room-recovery': { RoomRecoveryPanel: recovery },
+    '@/features/participant-lifecycle': { useParticipantLifecycle: ({ onRoomRefresh }) => { lifecycleRefresh = onRoomRefresh; return {}; } }, '@/features/room-recovery': { RoomRecoveryPanel: recovery },
     '@/shared/lib/room-session': {}, '@/shared/ui/meetpoint-brand': { MeetPointBrand: () => null },
     '@/widgets/room-participants': { RoomParticipantsWidget: () => null }, '@/widgets/room-workspace': { RoomWorkspaceWidget: workspace },
     '../model/use-room-session': { useRoomSession: () => session }, './room-load-state': {}, './room-summary': { RoomSummary: () => null },
   });
   function flatten(node, result = []) { if (!node || typeof node !== 'object') return result; if (Array.isArray(node)) node.forEach((child) => flatten(child, result)); else { result.push(node); flatten(node.props?.children, result); } return result; }
-  const tree = flatten(RoomWidget({ roomId: 'one' }));
+  const widget = RoomWidget({ roomId: 'one' });
+  assert.equal(widget.key, 'one');
+  assert.equal(RoomWidget({ roomId: 'two' }).key, 'two');
+  const tree = flatten(widget.type(widget.props));
   tree.find((node) => node.type === 'button' && node.props.children === '다시 불러오기').props.onClick(); assert.equal(retries, 1);
-  assert.equal(tree.some((node) => node.type === workspace), true); assert.equal(tree.find((node) => node.type === recovery).props.token, null);
+  const workspaceProps = tree.find((node) => node.type === workspace).props;
+  assert.equal(workspaceProps.onRoomRefresh, session.refreshAfterMutation);
+  assert.equal(workspaceProps.onRoomReload, session.refreshAfterMutation);
+  assert.equal(lifecycleRefresh, session.refreshAfterMutation);
+  assert.equal(tree.find((node) => node.type === recovery).props.token, null);
 });
