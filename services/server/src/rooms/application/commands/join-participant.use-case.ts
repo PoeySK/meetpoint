@@ -20,6 +20,7 @@ import {
   isActiveParticipant,
   type ParticipantRecord,
 } from '../../domain/participant/participant';
+import { isRoomJoinable } from '../../domain/room/room-state';
 import { RoomStatus } from '../../domain/room/room-status';
 import { validateJoinParticipantInput } from './input-validation';
 
@@ -46,10 +47,7 @@ export class JoinParticipantUseCase {
         if (!room) {
           throw new NotFoundException('ROOM_NOT_FOUND_OR_INVALID_CODE');
         }
-        if (
-          room.status !== RoomStatus.DRAFT &&
-          room.status !== RoomStatus.OPEN
-        ) {
+        if (!isRoomJoinable(room)) {
           throw new ConflictException('ROOM_STATE_CONFLICT');
         }
 

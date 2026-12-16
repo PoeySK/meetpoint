@@ -10,20 +10,15 @@ import {
   ParticipantStatus,
   isActiveParticipant,
 } from '../../domain/participant/participant';
-import { RoomStatus } from '../../domain/room/room-status';
 import { ROOM_ACCESS, type RoomAccessPort } from '../ports/room-access.port';
-import {
-  ROOMS_PERSISTENCE,
-  type RoomsPersistencePort,
-} from '../ports/rooms-persistence.port';
+import { RoomSchedulePort } from '../ports/room-schedule.port';
 import { isRoomEditable } from '../../domain/room/room-state';
-import { markLatestScoreResultStale } from '../room-score-state';
+import { removeParticipant } from './remove-participant';
 
 @Injectable()
 export class KickParticipantUseCase {
   constructor(
-    @Inject(ROOMS_PERSISTENCE)
-    private readonly persistence: RoomsPersistencePort,
+    private readonly persistence: RoomSchedulePort,
     @Inject(ROOM_ACCESS) private readonly access: RoomAccessPort
   ) {}
 
@@ -37,7 +32,7 @@ export class KickParticipantUseCase {
       throw new ForbiddenException('HOST_ONLY');
     }
 
-    const changed = await this.persistence.transaction(async (repositories) => {
+    return this.persistence.transaction(async (repositories) => {
       const { rooms, participants } = repositories;
       const room = await rooms.findById(roomId, { lock: true });
       if (!room) {
@@ -74,30 +69,12 @@ export class KickParticipantUseCase {
         throw new ConflictException('ROOM_STATE_CONFLICT');
       }
 
-      const changedParticipant = await participants.save({
-        ...target,
-        status: ParticipantStatus.REMOVED,
-        recoveryHash: null,
-        recoveryExpiresAt: null,
-        tokenRevokedAt: new Date(),
-        updatedAt: new Date(),
-      });
-      await markLatestScoreResultStale(repositories, room);
-      const changedRoom =
-        room.status === RoomStatus.CALCULATED
-          ? await rooms.save({
-              ...room,
-              status: RoomStatus.OPEN,
-              updatedAt: new Date(),
-            })
-          : room;
-
-      return { participant: changedParticipant, room: changedRoom };
+      return removeParticipant(
+        repositories,
+        room,
+        target,
+        ParticipantStatus.REMOVED
+      );
     });
-
-    return {
-      participant: changed.participant,
-      roomStatus: changed.room.status,
-    };
   }
 }

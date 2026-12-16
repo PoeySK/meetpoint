@@ -3,13 +3,11 @@ import {
   Entity,
   JoinColumn,
   ManyToOne,
-  OneToMany,
   PrimaryColumn,
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Room } from './room.entity';
-import { ParticipantResponse } from './participant-response.entity';
 import {
   ParticipantRole,
   ParticipantStatus,
@@ -59,10 +57,4 @@ export class Participant {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
-
-  @OneToMany(
-    () => ParticipantResponse,
-    (participantResponse) => participantResponse.participant
-  )
-  responses!: ParticipantResponse[];
 }

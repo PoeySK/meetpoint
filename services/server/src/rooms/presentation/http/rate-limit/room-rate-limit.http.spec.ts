@@ -8,7 +8,7 @@ import {
   validCandidatePayload,
   type RoomsTestContext,
 } from '../../../test/rooms-http-test-harness';
-import { CalculationJobRunner } from '../../../application/calculation-job.runner';
+import { CalculationJobRunner } from '../../../../scheduling/application/calculation-job.runner';
 import { RoomRateLimiter, ROOM_LIMITS } from './room-rate-limiter';
 
 describe('rate limit HTTP contract and mutation boundaries', () => {

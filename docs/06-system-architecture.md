@@ -6,7 +6,7 @@
 - **확정**: PostgreSQL은 Docker로 실행하고 NestJS 서버만 접근한다. Solver와 브라우저는 PostgreSQL에 직접 연결하지 않는다.
 - **확정**: 외부 AI API를 도입할 때는 NestJS 서버에서 직접 호출한다. GPT는 구조화·설명 보조에만 사용하고 수치 계산은 Rust Solver가 한다.
 - **권장 기준**: 로컬 포트는 client `10081`, server `3001`, solver `4000`, PostgreSQL `5432`를 기준으로 문서화한다.
-- **확정**: NestJS의 PostgreSQL 접근은 `@nestjs/typeorm` + TypeORM + `pg`로 구성하고 `synchronize=false`, `migrationsRun=false`로 시작한다. TypeORM 엔티티는 `services/server/src/rooms/infrastructure/persistence/typeorm/entities`, 마이그레이션은 `services/server/src/database/migrations`에서 관리한다.
+- **확정**: NestJS의 PostgreSQL 접근은 `@nestjs/typeorm` + TypeORM + `pg`로 구성하고 `synchronize=false`, `migrationsRun=false`로 시작한다. TypeORM 엔티티는 `services/server/src` 아래 `rooms`와 `scheduling` 각 모듈의 `infrastructure/persistence/typeorm/entities`에서 관리한다. 마이그레이션은 `services/server/src/database/migrations`에서 관리한다.
 - **확정**: Rust Solver의 HTTP 서버는 Axum + Tokio로 구성하며 `/health`와 `/v1/solve`를 제공한다.
 - **배포 준비 완료**: 개인 테스트 공개에는 Oracle Always Free VM과 Tailscale Funnel을 사용한다. Funnel이 TLS를 종료하고, NGINX와 Next.js를 거쳐 웹과 동일 출처의 `/api/v1` 경로를 제공한다. Solver는 Docker 내부 네트워크에서 NestJS의 요청을 받는다. VM 생성과 공인 HTTPS 실기기 확인은 배포 단계에서 진행한다. [Oracle 배포 절차](10-oracle-deployment.md)
 
@@ -58,7 +58,9 @@ Client는 `overallScore`를 다시 계산하거나 후보 순위를 자체적으
 - 최종 Decision의 호스트 권한 검사와 확정 이력 보존
 - 추후 OpenAI 호출과 외부 응답의 구조화
 
-NestJS의 `RoomsModule`은 기능별 HTTP 컨트롤러와 `application/commands`의 변경 유스케이스, `application/queries`의 조회 로직으로 나뉜다. 예를 들어 방 생성은 `CreateRoomUseCase`, 방 조회는 `GetRoomQuery`, 나가기와 강퇴는 `LeaveRoomUseCase`와 `KickParticipantUseCase`가 담당한다. 계산은 `StartCalculationUseCase`에서 접수하고, `CalculationJobRunner`가 DB 작업을 가져와 Solver 호출과 결과 저장을 처리한다. 컨트롤러는 입력과 응답을 HTTP 계약에 맞게 변환한다.
+NestJS의 `RoomsModule`은 방 생성·조회, 입장·복구, 나가기와 강퇴를 담당한다. `SchedulingModule`은 후보, 개인 조건과 응답, 추천 계산, 결정과 재검토를 담당한다. 계산은 `StartCalculationUseCase`에서 접수하고, `CalculationJobRunner`가 DB 작업을 가져와 Solver 호출과 결과 저장을 처리한다. 두 모듈은 `RoomAccessModule`에서 참가자 인증과 요청 제한을 공유한다.
+
+기존 방 API는 `Room.status`와 `Participant.status`에 일정 진행 상태와 응답 여부를 포함한다. `GetRoomQuery`는 `RoomScheduling`을 통해 활성 후보와 요청자 본인의 응답·조건을 함께 조회한다. 나가기와 강퇴는 같은 트랜잭션에서 참가자 상태를 변경하고 기존 추천 결과를 무효화한다.
 
 브라우저가 직접 Solver를 호출하지 않으므로 계산 입력에 방 토큰이나 내부 서비스 주소가 노출되지 않는다.
 
