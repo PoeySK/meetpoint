@@ -339,6 +339,7 @@ export function RoomWorkspaceWidget({
             <ParticipantConditionPanel
             condition={room.myCondition}
             isReadOnly={
+              room.room.status === "CALCULATING" ||
               room.room.status === "CONFIRMED" || room.room.status === "CLOSED"
             }
             onRoomRefresh={refreshAfterConditionSave}

@@ -10,7 +10,7 @@ import {
 } from '@/shared/lib/room-session';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoomAccessRecovery } from './room-access-recovery';
-import { loadRoomSessionData, type RoomSessionData } from './room-session-data';
+import { loadRoomSessionData, type RoomSessionData, type RoomSessionSnapshot } from './room-session-data';
 
 const ROOM_REFRESH_INTERVAL_MS = 5_000;
 
@@ -69,10 +69,9 @@ export function useRoomSession(roomId: string) {
     string | null
   >(null);
   const [isLoading, setIsLoading] = useState(true);
-  const sessionSnapshotRef = useRef<{
-    room: RoomDetailsResponse;
-    data: RoomSessionData;
-  } | null>(null);
+  const sessionSnapshotRef = useRef<RoomSessionSnapshot | null>(null);
+  const loadPromiseRef = useRef<Promise<void> | null>(null);
+  const requestVersionRef = useRef(0);
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
   const recoveryController = useMemo(
     () => createRoomAccessRecovery(roomId),
@@ -80,7 +79,40 @@ export function useRoomSession(roomId: string) {
   );
   const pollingStoppedRef = useRef(false);
 
-  const loadRoom = useCallback(async () => {
+  const publishRoom = useCallback(async (
+    response: RoomDetailsResponse,
+    token: string,
+    isCurrent: () => boolean,
+  ) => {
+    const { latestScoreResult, decision, scoreRead, decisionRead } =
+      loadRoomSessionData(response, token, sessionSnapshotRef.current);
+    const snapshot = { room: response, token, data: { latestScoreResult, decision } };
+    sessionSnapshotRef.current = snapshot;
+    setRoom(response);
+    setAccessToken(token);
+    setParticipantId(response.currentParticipant.id);
+    setLatestScoreResult(latestScoreResult);
+    setDecision(decision);
+    setRefreshError(null);
+    setIsLoading(false);
+    await Promise.all([
+      scoreRead.then((score) => {
+        if (!isCurrent()) return;
+        snapshot.data.latestScoreResult = score;
+        setLatestScoreResult(score);
+      }),
+      decisionRead.then((currentDecision) => {
+        if (!isCurrent()) return;
+        snapshot.data.decision = currentDecision;
+        setDecision(currentDecision);
+      }),
+    ]);
+  }, []);
+
+  const performRoomLoad = useCallback(async () => {
+    const version = ++requestVersionRef.current;
+    refreshPromiseRef.current = null;
+    const isCurrent = () => requestVersionRef.current === version;
     const previousSnapshot = sessionSnapshotRef.current?.room.room.id === roomId
       ? sessionSnapshotRef.current : null;
     if (!previousSnapshot) {
@@ -111,32 +143,27 @@ export function useRoomSession(roomId: string) {
 
     try {
       const loaded = await recoveryController.load(token);
-      const response = loaded.room;
+      if (!isCurrent()) return;
       token = loaded.token;
-      const data = await loadRoomSessionData(response, token, previousSnapshot?.room ?? null, previousSnapshot?.data ?? null);
-      sessionSnapshotRef.current = { room: response, data };
-      setRoom(response);
-      setLatestScoreResult(data.latestScoreResult);
-      setDecision(data.decision);
-      setAccessToken(token);
-      setParticipantId(response.currentParticipant.id);
-      setRefreshError(null);
       pollingStoppedRef.current = false;
+      void publishRoom(loaded.room, token, isCurrent);
       // 기존 참여자는 유효한 토큰으로 복구 수단을 등록하며 자동 재발급하지 않는다.
       await registerRoomRecovery(roomId, token)
         .then(({ recovery }) => {
-          if (recovery.code)
+          if (isCurrent() && recovery.code)
             window.sessionStorage.setItem(
               getRoomRecoveryStorageKey(roomId),
               JSON.stringify(recovery)
             );
         })
         .catch(() => {
+          if (!isCurrent()) return;
           setRecoveryRegistrationError(
             '개인 복구 파일을 받을 수 있는지 확인하지 못했어요. ‘개인 복구 파일 보관’을 누르거나 전에 받아 둔 파일을 확인해 주세요.'
           );
         });
     } catch (requestError) {
+      if (!isCurrent()) return;
       if (previousSnapshot) {
         if (requestError instanceof RoomApiError && requestError.status === 401)
           pollingStoppedRef.current = true;
@@ -145,43 +172,51 @@ export function useRoomSession(roomId: string) {
         setError(describeRoomError(requestError));
       }
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [roomId, recoveryController]);
+  }, [roomId, recoveryController, publishRoom]);
+
+  const loadRoom = useCallback(() => {
+    const request = performRoomLoad();
+    loadPromiseRef.current = request;
+    void request.finally(() => {
+      if (loadPromiseRef.current === request) loadPromiseRef.current = null;
+    });
+    return request;
+  }, [performRoomLoad]);
 
   const retryRoom = useCallback(() => {
     recoveryController.resetAutomaticAttempt();
     return loadRoom();
   }, [loadRoom, recoveryController]);
 
-  const refreshRoom = useCallback((): Promise<void> => {
-    if (!accessToken || pollingStoppedRef.current) {
+  const refreshRoom = useCallback(function refresh(fresh = false): Promise<void> {
+    const pendingLoad = loadPromiseRef.current;
+    if (pendingLoad) {
+      return fresh ? pendingLoad.then(() => refresh(true)) : Promise.resolve();
+    }
+
+    const snapshot = sessionSnapshotRef.current;
+    if (snapshot?.room.room.id !== roomId || pollingStoppedRef.current) {
       return Promise.resolve();
     }
 
-    if (refreshPromiseRef.current) {
+    if (!fresh && refreshPromiseRef.current) {
       return refreshPromiseRef.current;
     }
 
+    const version = ++requestVersionRef.current;
+    const isCurrent = () => requestVersionRef.current === version;
     const request = (async () => {
       try {
         const { room: response, token } =
-          await recoveryController.load(accessToken);
-        setAccessToken(token);
-        const previousSnapshot = sessionSnapshotRef.current;
-        const data = await loadRoomSessionData(
-          response,
-          token,
-          previousSnapshot?.room ?? null,
-          previousSnapshot?.data ?? null
-        );
-        sessionSnapshotRef.current = { room: response, data };
-        setRoom(response);
-        setParticipantId(response.currentParticipant.id);
-        setLatestScoreResult(data.latestScoreResult);
-        setDecision(data.decision);
-        setRefreshError(null);
+          await recoveryController.load(snapshot.token);
+        if (!isCurrent()) return;
+        await publishRoom(response, token, isCurrent);
       } catch (requestError) {
+        if (!isCurrent()) return;
         if (requestError instanceof RoomApiError && requestError.status === 401)
           pollingStoppedRef.current = true;
         setRefreshError(describeRoomError(requestError));
@@ -196,7 +231,9 @@ export function useRoomSession(roomId: string) {
     });
 
     return request;
-  }, [accessToken, recoveryController]);
+  }, [roomId, recoveryController, publishRoom]);
+
+  const refreshAfterMutation = useCallback(() => refreshRoom(true), [refreshRoom]);
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -239,6 +276,7 @@ export function useRoomSession(roomId: string) {
     participantId,
     refreshError,
     recoveryRegistrationError,
+    refreshAfterMutation,
     refreshRoom,
     retryRoom,
     room,

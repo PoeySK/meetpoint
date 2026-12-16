@@ -16,6 +16,119 @@ function loadView(relativePath, dependencies = {}) {
   return compiled.exports;
 }
 
+function findElement(node, matches) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, matches);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!node || typeof node !== 'object' || !node.props) return undefined;
+  return matches(node) ? node : findElement(node.props.children, matches);
+}
+
+function createCalculationPanelHarness({ loseFirstResponse = true, failFirstReload = false } = {}) {
+  const state = [];
+  let cursor = 0;
+  let requestCount = 0;
+  const accepted = new Map();
+  const requests = [];
+  let reloads = 0;
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], value => { state[index] = value; }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      return state[index] ??= { current: initial };
+    },
+    useEffect() {},
+  };
+  const { CalculationResultPanel } = loadView('../features/calculation/ui/calculation-result-panel.tsx', {
+    react,
+    '@/entities/calculation': {
+      async startCalculation(roomId, token, key) {
+        requests.push(key);
+        if (!accepted.has(key)) accepted.set(key, { id: key });
+        if (loseFirstResponse && requests.length === 1) throw new Error('Response lost after acceptance');
+        return { scoreResult: accepted.get(key) };
+      },
+    },
+    '@/features/decision-confirmation': {
+      DecisionConfirmationPanel: () => null,
+      useDecisionConfirmation: () => ({ resetDecisionDraft() {} }),
+    },
+    './calculation-result-view': { isCalculationRunning: () => false },
+    '@/shared/api/http-client': { RoomApiError: class extends Error {} },
+    '@/shared/lib/room-access-error': { getRoomAccessErrorMessage: () => undefined },
+    '@/shared/lib/client-request-id': { createClientRequestId: () => `request-${++requestCount}` },
+  });
+  return {
+    accepted, requests,
+    get reloads() { return reloads; },
+    async click(label, status = 'CALCULATED') {
+      cursor = 0;
+      const view = CalculationResultPanel({
+        roomId: 'room', token: 'token', participantId: 'host',
+        room: { room: { status, hostParticipantId: 'host' }, candidates: [{}, {}], participants: [{}, {}, {}] },
+        onRoomReload: async () => {
+          reloads++;
+          if (failFirstReload && reloads === 1) throw new Error('Refresh failed');
+        },
+        latestScoreResult: null, decision: null,
+      });
+      const button = findElement(view, node => node.type === 'button' && node.props.children === label);
+      assert.ok(button);
+      assert.ok(!button.props.disabled);
+      await button.props.onClick();
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+}
+
+test('a lost calculation response is retried with the same key; a new calculation gets a new key', async () => {
+  const h = createCalculationPanelHarness();
+  await h.click('추천 결과 만들기');
+  await h.click('다시 시도');
+  assert.deepEqual(h.requests, ['request-1', 'request-1']);
+  assert.equal(h.accepted.size, 1);
+  assert.equal(h.reloads, 1);
+  await h.click('추천 결과 만들기');
+  assert.equal(h.requests.at(-1), 'request-2');
+  assert.equal(h.accepted.size, 2);
+});
+
+test('retrying a failed room reload after calculation acceptance only reads the room again', async () => {
+  const h = createCalculationPanelHarness({ loseFirstResponse: false, failFirstReload: true });
+  await h.click('추천 결과 만들기');
+  await h.click('다시 시도', 'CALCULATING');
+  assert.deepEqual(h.requests, ['request-1']);
+  assert.equal(h.reloads, 2);
+});
+
+test('the condition panel is read only while calculation is running', () => {
+  const Condition = () => null;
+  const Stub = () => null;
+  const { RoomWorkspaceWidget } = loadView('../widgets/room-workspace/ui/room-workspace-widget.tsx', {
+    react: { useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}] },
+    '@/features/candidate-management': { CandidateManagementPanel: Stub },
+    '@/features/calculation': { CalculationResultPanel: Stub },
+    '@/features/participant-response': { ParticipantResponsePanel: Stub },
+    '@/features/participant-condition': { ParticipantConditionPanel: Condition },
+  });
+  for (const status of ['OPEN', 'CALCULATING', 'CALCULATED', 'CONFIRMED', 'CLOSED']) {
+    const view = RoomWorkspaceWidget({
+      participantId: 'member',
+      room: { room: { status, hostParticipantId: 'host' }, candidates: [], myResponses: [], participants: [] },
+    });
+    const condition = findElement(view, node => node.type === Condition);
+    assert.equal(condition.props.isReadOnly, ['CALCULATING', 'CONFIRMED', 'CLOSED'].includes(status), status);
+  }
+});
+
 const { CompletedResult, CalculationStatus, groupCandidateIssues } = loadView('../features/calculation/ui/calculation-result-view.tsx');
 const schedule = loadView('../features/decision-confirmation/ui/decision-schedule.tsx');
 const { DecisionConfirmationPanel } = loadView('../features/decision-confirmation/ui/decision-confirmation-panel.tsx', { './decision-schedule': schedule });
