@@ -28,6 +28,17 @@ type CalculationResultPanelProps = {
   decision: DecisionPayload | null;
 };
 
+type CalculationAttempt = {
+  roomId: string;
+  participantId: string;
+  clientRequestId: string;
+};
+
+type CalculationActionError = {
+  message: string;
+  attempt: CalculationAttempt | null;
+};
+
 function describeCalculationError(error: unknown) {
   if (error instanceof RoomApiError && error.status === 429) return error.message;
   if (error instanceof RoomApiError) {
@@ -68,7 +79,7 @@ export function CalculationResultPanel({
   decision: loadedDecision,
 }: CalculationResultPanelProps) {
   const [isStarting, setIsStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CalculationActionError | null>(null);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(
     null
   );
@@ -121,17 +132,50 @@ export function CalculationResultPanel({
     previousCalculationVersion.current = calculationVersion;
   }, [calculationVersion, defaultCandidateId, resetDecisionDraft]);
 
-  async function handleStart() {
+  async function reloadAfterStart() {
+    try {
+      await onRoomReload();
+    } catch {
+      setError({
+        message: '계산을 요청했지만 최신 방 정보를 불러오지 못했습니다.',
+        attempt: null,
+      });
+    }
+  }
+
+  async function handleStart(attempt: CalculationAttempt = {
+    roomId,
+    participantId,
+    clientRequestId: createClientRequestId(),
+  }) {
     setIsStarting(true);
     setError(null);
     setSelectedCandidateId(null);
     resetDecisionDraft();
 
     try {
-      await startCalculation(roomId, token, createClientRequestId());
-      await onRoomReload();
+      await startCalculation(roomId, token, attempt.clientRequestId);
+      await reloadAfterStart();
     } catch (requestError) {
-      setError(describeCalculationError(requestError));
+      setError({ message: describeCalculationError(requestError), attempt });
+    } finally {
+      setIsStarting(false);
+    }
+  }
+
+  async function handleRetry() {
+    if (!error || isStarting) return;
+    if (error.attempt) {
+      if (error.attempt.roomId === roomId && error.attempt.participantId === participantId) {
+        await handleStart(error.attempt);
+      }
+      return;
+    }
+
+    setIsStarting(true);
+    setError(null);
+    try {
+      await reloadAfterStart();
     } finally {
       setIsStarting(false);
     }
@@ -180,11 +224,14 @@ export function CalculationResultPanel({
 
       {error && (
         <div className='mt-4 flex flex-col gap-2 rounded-xl bg-rose-50 px-3 py-2.5 text-sm leading-5 text-rose-700 sm:flex-row sm:items-center sm:justify-between'>
-          <span role='alert'>{error}</span>
-          {isHost && (
+          <span role='alert'>{error.message}</span>
+          {isHost && (!error.attempt ||
+            (error.attempt.roomId === roomId && error.attempt.participantId === participantId &&
+              room.room.status !== 'CONFIRMED' && room.room.status !== 'CLOSED')) && (
             <button
               className='mp-button mp-button-secondary self-start border-rose-200 px-3 py-1.5 text-xs text-rose-700 hover:border-rose-300 hover:bg-white sm:self-auto'
-              onClick={() => void handleStart()}
+              disabled={isStarting}
+              onClick={() => void handleRetry()}
               type='button'
             >
               다시 시도
