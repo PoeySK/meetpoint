@@ -2,14 +2,14 @@ name: meetpoint
 
 services:
   meetpoint-postgres:
-    container_name: meetpoint-postgres
+    container_name: ${MEETPOINT_POSTGRES_CONTAINER:-meetpoint-postgres}
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-meetpoint}
       POSTGRES_USER: ${POSTGRES_USER:-meetpoint}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-meetpoint-local}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${MEETPOINT_POSTGRES_BIND:-}${POSTGRES_PORT:-5432}:5432"
     volumes:
       - meetpoint-postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -21,8 +21,8 @@ services:
 
 networks:
   default:
-    name: meetpoint-network
+    name: ${MEETPOINT_POSTGRES_NETWORK:-meetpoint-network}
 
 volumes:
   meetpoint-postgres-data:
-    name: meetpoint-postgres-data
+    name: ${MEETPOINT_POSTGRES_VOLUME:-meetpoint-postgres-data}
