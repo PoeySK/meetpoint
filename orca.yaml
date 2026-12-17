@@ -1,0 +1,3 @@
+scripts:
+  archive: |
+    node -e "if (require('node:fs').statSync('.meetpoint-dev-started', { throwIfNoEntry: false })) require('node:child_process').execFileSync(process.execPath, ['dev.mjs', 'down'], { stdio: 'inherit' })"

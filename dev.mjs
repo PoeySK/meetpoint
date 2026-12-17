@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ const root = realpathSync(fileURLToPath(new URL('.', import.meta.url)));
 const hash = createHash('sha256').update(process.platform === 'win32' ? root.toLowerCase() : root)
   .digest('hex').slice(0, 12);
 const project = `meetpoint-dev-${hash}`;
+const startedMarker = join(root, '.meetpoint-dev-started');
 const services = {
   postgres: { name: 'meetpoint-postgres', target: 5432, setting: 'POSTGRES_PORT' },
   solver: { name: 'solver', target: 4000, setting: 'SOLVER_PORT' },
@@ -162,6 +163,8 @@ async function main() {
       'CALCULATION_JOB_LEASE_MS', 'CALCULATION_JOB_RETRY_DELAY_MS', 'CALCULATION_JOB_MAX_ATTEMPTS']) {
       if (settings.server[setting] !== undefined) env[setting] = settings.server[setting];
     }
+    // A failed startup can still have created containers or a network.
+    writeFileSync(startedMarker, '', { flag: 'a' });
     compose(['up', '-d', '--wait', '--wait-timeout', '600', ...target], env);
     printStatus(containers(env));
   } else if (command === 'status' || command === 'health') {
@@ -174,6 +177,7 @@ async function main() {
   } else {
     const flags = command === 'logs' ? ['--tail', '100', ...(follow ? ['--follow'] : [])] : [];
     compose([command, ...flags, ...target], env);
+    if (command === 'down') rmSync(startedMarker, { force: true });
   }
 }
 

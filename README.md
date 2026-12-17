@@ -125,7 +125,21 @@ node dev.mjs down                # 이 작업 폴더의 컨테이너와 네트�
 
 루트 `.env`와 셸의 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `SOLVER_PORT`를 사용합니다. `SERVER_PORT` 및 계산 Worker 설정은 `services/server/.env`에서도, `CLIENT_PORT`는 `client/.env`에서도 읽습니다. 서비스별 파일이 루트 파일보다 우선하며 셸이 가장 우선합니다. 개발 명령은 기존 `DATABASE_URL`을 사용하지 않고 전용 DB 연결을 구성합니다. API 주소, Solver 주소와 CORS origin도 실제 개발 스택에 맞춰 설정합니다. 이전에 초기화한 개발 볼륨에 연결할 때는 그 볼륨을 만든 DB 계정 설정을 사용합니다.
 
-`down`은 DB와 빌드 캐시 볼륨을 보존합니다. 기존 수동 실행 서비스와 배포 환경을 관리 대상에 넣지 않습니다. Orca 없이도 같은 명령을 사용할 수 있습니다. 향후 Orca Hook에 연결할 때는 해당 Worktree 루트에서 같은 명령을 호출하면 됩니다. Worktree 생성만으로 서비스가 실행되지는 않습니다.
+`down`은 DB와 빌드 캐시 볼륨을 보존합니다. 기존 수동 실행 서비스와 배포 환경을 관리 대상에 넣지 않습니다. Orca 없이도 같은 명령을 사용할 수 있습니다.
+
+### Orca Worktree
+
+[orca.yaml](orca.yaml)에는 Archive Hook만 있습니다. 개발 의존성 설치와 전용 DB 초기화는 `node dev.mjs up`에서 처리하므로, Worktree 생성 시 설치·환경 파일 복사·서비스 시작을 하는 Setup Hook은 두지 않습니다.
+
+Orca는 **등록된 기본 체크아웃**의 `orca.yaml`을 읽고 Archive Hook을 정리 대상 Worktree 루트에서 실행합니다. 기본 체크아웃에 이 설정이 반영되어 있어야 하며, 저장소의 **Command source & orca.yaml** 설정에서 YAML 훅을 허용해야 합니다. 화면에서 아카이브할 때 훅 실행을 선택하거나 CLI에서 다음과 같이 실행합니다.
+
+```text
+orca worktree rm --worktree name:<작업-이름> --run-hooks
+```
+
+이 훅은 해당 Worktree에서 `up` 시도 시 기록하는 Git 무시 파일 `.meetpoint-dev-started`가 있을 때만 `node dev.mjs down`을 실행합니다. 서비스 시작에 실패해도 일부 자원이 남을 수 있어 표시는 성공한 `down` 이후에만 지웁니다. 서비스 시작 기록이 없으면 Docker에 연결하지 않습니다. 표시를 도입하기 전에 시작한 스택은 해당 Worktree에서 수동으로 `node dev.mjs down`을 실행하세요.
+
+종료 명령이 실패하면 Orca가 오류를 표시하고 Worktree 제거를 막습니다. 정리 대상 Worktree에서 `node dev.mjs down`을 직접 실행해 Docker 오류를 확인하고 해결한 뒤 Archive를 다시 실행하세요. `down`과 Archive Hook 모두 DB 볼륨을 보존합니다. 같은 DB를 다시 사용하려면 Worktree를 삭제하기 전에 필요한 데이터와 접속 설정을 별도로 보존하세요.
 
 ### 서비스별 수동 실행
 
