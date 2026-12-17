@@ -38,6 +38,7 @@ yarn-error.log*
 **/test-report/
 
 # Docker local data
+/.meetpoint-dev-started
 infra/data/
 infra/volumes/
 **/*.sqlite
